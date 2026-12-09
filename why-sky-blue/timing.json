@@ -1,0 +1,50 @@
+{
+ "duration": 57.715,
+ "scenes": [
+  {
+   "id": "hook",
+   "start": 0.4,
+   "end": 3.003
+  },
+  {
+   "id": "sunlight",
+   "start": 3.353,
+   "end": 8.579
+  },
+  {
+   "id": "waves",
+   "start": 8.929,
+   "end": 14.86
+  },
+  {
+   "id": "air",
+   "start": 15.21,
+   "end": 19.989
+  },
+  {
+   "id": "scatter",
+   "start": 20.339,
+   "end": 27.869
+  },
+  {
+   "id": "everywhere",
+   "start": 28.219,
+   "end": 34.171
+  },
+  {
+   "id": "violet",
+   "start": 34.521,
+   "end": 42.927
+  },
+  {
+   "id": "sunset",
+   "start": 43.277,
+   "end": 50.551
+  },
+  {
+   "id": "outro",
+   "start": 50.901,
+   "end": 57.365
+  }
+ ]
+}

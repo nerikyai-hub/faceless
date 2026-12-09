@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#000}canvas{display:block}</style>
+</head><body>
+<canvas id="c"></canvas>
+<script>
+// Flat-vector explainer renderer. window.render(t) draws the frame at time t (seconds).
+// Timing and script are injected as window.TIMING and window.SCRIPT before rendering.
+const W = window.VW || 1080, H = window.VH || 1920;
+const cv = document.getElementById('c'); cv.width = W; cv.height = H;
+const g = cv.getContext('2d');
+const C = {
+  sky:'#3FA9F5', skyLt:'#8FD3FF', navy:'#1B2A49', navy2:'#24365C', sun:'#FFC93C', sunDk:'#FF9F1C',
+  orange:'#FF7A3D', red:'#E63946', violet:'#8E5CF7', green:'#3DBE6C', greenDk:'#2A9D57',
+  cream:'#FFF6E5', white:'#FFFFFF', yellow:'#FFE066', pink:'#FF8FA3', teal:'#2EC4B6', ink:'#1B2A49'
+};
+const RAINBOW = ['#E63946','#FF7A3D','#FFC93C','#3DBE6C','#3FA9F5','#8E5CF7'];
+const FONT = '"Inter Display", "Inter", sans-serif';
+
+// ---------- easing / timing helpers ----------
+const clamp = (x,a=0,b=1)=>Math.max(a,Math.min(b,x));
+const lerp = (a,b,p)=>a+(b-a)*p;
+const easeOut = p=>1-Math.pow(1-clamp(p),3);
+const easeInOut = p=>{p=clamp(p);return p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;};
+const backOut = p=>{p=clamp(p);const c1=1.9,c3=c1+1;return 1+c3*Math.pow(p-1,3)+c1*Math.pow(p-1,2);};
+const prog = (t,t0,d=.45)=>clamp((t-t0)/d);
+let SC = {};      // id -> {start,end,text}
+// time at which a keyword is spoken inside a scene (proportional estimate by character position)
+function cue(id, word, offset=0){
+  const s = SC[id]; const i = word ? s.text.toLowerCase().indexOf(word.toLowerCase()) : 0;
+  return s.start + (s.end - s.start) * (Math.max(i,0) / s.text.length) * 0.97 + offset;
+}
+
+// ---------- drawing primitives (solid fills only) ----------
+function circle(x,y,r,fill){g.beginPath();g.arc(x,y,Math.max(r,0),0,Math.PI*2);g.fillStyle=fill;g.fill();}
+function rrect(x,y,w,h,r,fill){g.beginPath();g.roundRect(x,y,w,h,r);g.fillStyle=fill;g.fill();}
+function text(s,x,y,size,fill,align='center',weight=900){g.font=`${weight} ${size}px ${FONT}`;g.textAlign=align;g.textBaseline='middle';g.fillStyle=fill;g.fillText(s,x,y);}
+function strokeText(s,x,y,size,fill,stroke,lw,align='center'){g.font=`900 ${size}px ${FONT}`;g.textAlign=align;g.textBaseline='middle';g.lineJoin='round';g.lineWidth=lw;g.strokeStyle=stroke;g.strokeText(s,x,y);g.fillStyle=fill;g.fillText(s,x,y);}
+function withT(x,y,s,rot,fn){g.save();g.translate(x,y);g.rotate(rot||0);g.scale(s,s);fn();g.restore();}
+function line(pts,color,w,cap='round'){g.beginPath();g.moveTo(pts[0][0],pts[0][1]);for(const p of pts.slice(1))g.lineTo(p[0],p[1]);g.strokeStyle=color;g.lineWidth=w;g.lineCap=cap;g.lineJoin='round';g.stroke();}
+function bg(c){g.fillStyle=c;g.fillRect(0,0,W,H);}
+
+function sun(x,y,r,t,s=1){
+  if(s<=0)return;
+  withT(x,y,s,t*0.4,()=>{
+    for(let i=0;i<12;i++){g.save();g.rotate(i*Math.PI/6);rrect(-r*0.11,-r*1.62,r*0.22,r*0.42,r*0.11,C.sun);g.restore();}
+    circle(0,0,r,C.sun); circle(0,0,r*0.72,C.yellow);
+  });
+}
+function cloud(x,y,s,fill=C.white){withT(x,y,s,0,()=>{circle(-60,10,48,fill);circle(0,-18,66,fill);circle(64,8,50,fill);rrect(-110,10,220,52,26,fill);});}
+// friendly flat person looking up (head tilt via `look`)
+function person(x,y,s,look=0,shirt=C.orange){
+  withT(x,y,s,0,()=>{
+    rrect(-70,40,140,190,60,shirt);              // body
+    rrect(-70,190,140,40,0,shirt);
+    withT(0,-30,1,-look*0.25,()=>{
+      circle(0,0,78,'#F4C095');                  // head
+      g.beginPath();g.arc(0,-6,82,Math.PI*1.05,Math.PI*1.95);g.fillStyle=C.navy;g.fill(); // hair
+      circle(-26,-4-look*14,9,C.navy);circle(26,-4-look*14,9,C.navy);   // eyes
+      g.beginPath();g.arc(0,28-look*8,22,0.15*Math.PI,0.85*Math.PI);g.strokeStyle=C.navy;g.lineWidth=7;g.lineCap='round';g.stroke();
+    });
+  });
+}
+function arrowHead(x,y,ang,size,color){g.save();g.translate(x,y);g.rotate(ang);g.beginPath();g.moveTo(size,0);g.lineTo(-size*0.6,-size*0.75);g.lineTo(-size*0.6,size*0.75);g.closePath();g.fillStyle=color;g.fill();g.restore();}
+// wavy arrow from (x0,y0) to (x1,y1); p = drawn fraction; wl = wavelength; amp
+function waveArrow(x0,y0,x1,y1,wl,amp,color,w,p,phase=0,head=true){
+  const L=Math.hypot(x1-x0,y1-y0), ang=Math.atan2(y1-y0,x1-x0), n=Math.max(2,Math.floor(L*clamp(p)/4));
+  if(p<=0)return;
+  g.save();g.translate(x0,y0);g.rotate(ang);g.beginPath();
+  const Lp=L*clamp(p)-(head?w*1.6:0);
+  for(let i=0;i<=n;i++){const xx=Lp*i/n;const env=Math.min(1,xx/30,(Lp-xx)/30+0.2);const yy=Math.sin((xx/wl)*Math.PI*2-phase)*amp*Math.max(0,env);i?g.lineTo(xx,yy):g.moveTo(xx,yy);}
+  g.strokeStyle=color;g.lineWidth=w;g.lineCap='round';g.lineJoin='round';g.stroke();
+  if(head) arrowHead(Lp+w*0.6,0,0,w*1.8,color);
+  g.restore();
+}
+function molecule(x,y,s,c1,c2,rot=0){withT(x,y,s,rot,()=>{rrect(-34,-9,68,18,9,C.white);circle(-30,0,30,c1);circle(30,0,30,c2);circle(-38,-10,8,'rgba(255,255,255,0.0)');});}
+function eye(x,y,s,lookX=0){withT(x,y,s,0,()=>{
+  g.beginPath();g.moveTo(-120,0);g.quadraticCurveTo(0,-110,120,0);g.quadraticCurveTo(0,110,-120,0);g.fillStyle=C.white;g.fill();
+  g.lineWidth=12;g.strokeStyle=C.navy;g.stroke();circle(lookX,0,46,C.sky);circle(lookX,0,22,C.navy);circle(lookX+12,-12,8,C.white);});}
+function chip(label,x,y,size,fill,color,s=1){if(s<=0)return;g.font=`900 ${size}px ${FONT}`;const w=g.measureText(label).width+size*1.2;withT(x,y,s,0,()=>{rrect(-w/2,-size*0.85,w,size*1.7,size*0.85,fill);text(label,0,2,size,color);});}
+function check(x,y,s,color){withT(x,y,s,0,()=>{circle(0,0,46,color);line([[-20,2],[-5,18],[22,-14]],C.white,12);});}
+function cross(x,y,s,color){withT(x,y,s,0,()=>{circle(0,0,46,color);line([[-16,-16],[16,16]],C.white,12);line([[16,-16],[-16,16]],C.white,12);});}
+
+// ---------- scenes ----------
+const scenes = {
+hook(t,S){
+  bg(C.sky);
+  const a=SC.hook.start;
+  sun(880,640,90,t,backOut(prog(t,a-0.3,.6)));
+  cloud(lerp(-200,250,easeOut(prog(t,a-0.4,1.2))),560,1.0);
+  cloud(lerp(1300,760,easeOut(prog(t,a-0.2,1.2))),760,0.75);
+  // hill
+  g.beginPath();g.ellipse(540,1720,900,330,0,0,Math.PI*2);g.fillStyle=C.green;g.fill();
+  g.beginPath();g.ellipse(900,1800,600,260,0,0,Math.PI*2);g.fillStyle=C.greenDk;g.fill();
+  person(400,1240,1.15,easeInOut(prog(t,cue('hook','looked'),.6)));
+  const q=backOut(prog(t,cue('hook','wondered'),.5));
+  withT(600,1010,q,Math.sin(t*3)*0.08,()=>{circle(0,0,85,C.white);text('?',0,6,120,C.sky);});
+  const ts=backOut(prog(t,cue('hook','why'),.5));
+  withT(540,250,ts,0,()=>{strokeText('WHY IS THE',0,0,96,C.white,C.navy,22);});
+  const tb=backOut(prog(t,cue('hook','blue'),.5));
+  withT(540,370,tb,-0.04,()=>{strokeText('SKY BLUE?',0,0,128,C.yellow,C.navy,26);});
+},
+sunlight(t){
+  bg(C.navy);
+  const a=SC.sunlight.start;
+  // stars
+  for(let i=0;i<26;i++){const x=(i*389)%1080,y=(i*211)%1500+120;circle(x,y,4+(i%3)*2,C.navy2);}
+  const ss=backOut(prog(t,cue('sunlight','sunlight'),.6));
+  sun(190,820,110,t,ss);
+  // white beam to prism
+  const pb=easeOut(prog(t,cue('sunlight','white')-0.2,.7));
+  if(pb>0){rrect(270,800,lerp(0,250,pb),40,20,C.white);}
+  // prism
+  const pp=backOut(prog(t,cue('sunlight','looks'),.5));
+  withT(560,820,pp,0,()=>{g.beginPath();g.moveTo(0,-170);g.lineTo(150,110);g.lineTo(-150,110);g.closePath();g.fillStyle=C.skyLt;g.fill();
+    g.beginPath();g.moveTo(0,-110);g.lineTo(90,70);g.lineTo(-90,70);g.closePath();g.fillStyle=C.white;g.fill();});
+  // rainbow fan
+  const pr=easeOut(prog(t,cue('sunlight','mix'),1.0));
+  if(pr>0){RAINBOW.forEach((c,i)=>{const y0=800+i*8, y1=lerp(y0,560+i*95,pr), x1=lerp(620,1080,pr);
+    g.beginPath();g.moveTo(610,y0);g.lineTo(x1,y1-22);g.lineTo(x1,y1+44);g.lineTo(610,y0+8);g.closePath();g.fillStyle=c;g.fill();});}
+  const lw=backOut(prog(t,cue('sunlight','white'),.45));
+  chip('WHITE LIGHT',300,1060,52,C.white,C.navy,lw);
+  const lr=backOut(prog(t,cue('sunlight','rainbow'),.45));
+  chip('= ALL COLORS!',800,1260,52,C.yellow,C.navy,lr);
+},
+waves(t){
+  bg(C.cream);
+  const a=SC.waves.start;
+  const t0=backOut(prog(t,a,.5));
+  withT(540,330,t0,0,()=>text('LIGHT = WAVES',0,0,92,C.navy));
+  // red long wave
+  const pr=easeOut(prog(t,cue('waves','red'),.9));
+  waveArrow(100,700,980,700,330,90,C.red,22,pr,t*4,true);
+  const lr=backOut(prog(t,cue('waves','long'),.45));
+  chip('RED  •  LONG',540,860,56,C.red,C.white,lr);
+  // blue short wave
+  const pb=easeOut(prog(t,cue('waves','blue'),.9));
+  waveArrow(100,1130,980,1130,95,70,C.sky,22,pb,t*9,true);
+  const lb=backOut(prog(t,cue('waves','short'),.45));
+  chip('BLUE  •  SHORT',540,1290,56,C.sky,C.white,lb);
+  // wavelength bracket on red
+  if(lr>0.5){const k=clamp((lr-0.5)*2);g.globalAlpha=1;line([[180,570],[180,545],[180+330*k,545],[180+330*k,570]],C.navy,8);}
+},
+air(t){
+  bg(C.skyLt);
+  const a=SC.air.start;
+  // earth curve
+  g.beginPath();g.ellipse(540,2050,1100,520,0,0,Math.PI*2);g.fillStyle=C.green;g.fill();
+  const ta=backOut(prog(t,a,.5));
+  withT(540,300,ta,0,()=>text('OUR AIR',0,0,100,C.navy));
+  // molecules pop in, then drift
+  const pts=[[200,620],[520,560],[860,660],[330,860],[720,900],[160,1100],[540,1150],[900,1120],[350,1350],[760,1360]];
+  pts.forEach((p,i)=>{
+    const isO=i%3===2; const st=cue('air','tiny')+i*0.12;
+    const s=backOut(prog(t,st,.45)); if(s<=0)return;
+    const dx=Math.sin(t*1.3+i)*18, dy=Math.cos(t*1.1+i*2)*14;
+    molecule(p[0]+dx,p[1]+dy,s*(1.2),isO?C.red:C.violet,isO?C.red:C.violet,Math.sin(t+i)*0.6);
+  });
+  const ln=backOut(prog(t,cue('air','nitrogen'),.45));
+  withT(300,1470,ln,0,()=>{molecule(-150,0,1,C.violet,C.violet);text('N₂',10,0,72,C.navy,'left');text('nitrogen',10,62,36,C.navy,'left',700);});
+  const lo=backOut(prog(t,cue('air','oxygen'),.45));
+  withT(750,1470,lo,0,()=>{molecule(-150,0,1,C.red,C.red);text('O₂',10,0,72,C.navy,'left');text('oxygen',10,62,36,C.navy,'left',700);});
+},
+scatter(t){
+  bg(C.navy);
+  const a=SC.scatter.start;
+  const mx=560,my=880;
+  // incoming red + blue rays
+  const pin=easeOut(prog(t,a,.9));
+  waveArrow(-20,850,mx-70,850,95,26,C.sky,14,pin,t*9,false);
+  waveArrow(-20,910,mx-70,910,300,30,C.red,14,pin,t*4,false);
+  sun(-40,880,140,t,1);
+  // molecule
+  const pm=backOut(prog(t,cue('scatter','hits'),.5));
+  molecule(mx,my,pm*1.6,C.violet,C.violet,Math.sin(t*2)*0.3);
+  // blue scattered in many directions
+  const pb=easeOut(prog(t,cue('scatter','bounced'),1.1));
+  for(let i=0;i<9;i++){const ang=-Math.PI*0.95+i*(Math.PI*1.9/8)+0.0;
+    if(Math.abs(ang)<0.15)continue;
+    const r0=110,r1=430;waveArrow(mx+Math.cos(ang)*r0,my+Math.sin(ang)*r0,mx+Math.cos(ang)*r1,my+Math.sin(ang)*r1,60,12,C.sky,12,pb,t*12);}
+  // red mostly passes through
+  const pr=easeOut(prog(t,cue('scatter','long red'),1.0));
+  waveArrow(mx+90,910,1060,910,300,30,C.red,14,pr,t*4,true);
+  const lb=backOut(prog(t,cue('scatter','short blue'),.45));
+  chip('BLUE: BOUNCES EVERYWHERE',540,1420,46,C.sky,C.white,lb);
+  const lr=backOut(prog(t,cue('scatter','long red'),.45));
+  chip('RED: MOSTLY PASSES',540,1540,46,C.red,C.white,lr);
+  const ly=backOut(prog(t,cue('scatter','rayleigh'),.5));
+  withT(540,330,ly,-0.03,()=>{rrect(-400,-95,800,190,40,C.yellow);text('RAYLEIGH',0,-30,84,C.navy);text('SCATTERING',0,48,58,C.navy);});
+},
+everywhere(t){
+  bg(C.sky);
+  const a=SC.everywhere.start;
+  g.beginPath();g.ellipse(540,1760,950,330,0,0,Math.PI*2);g.fillStyle=C.green;g.fill();
+  person(540,1270,1.05,1);
+  // blue squiggles from all over the sky toward the eyes
+  const src=[[120,260],[420,180],[760,220],[980,420],[90,640],[980,820],[260,520],[820,600],[540,420],[120,960],[960,1060]];
+  const ex=540,ey=1220;
+  src.forEach((p,i)=>{const st=cue('everywhere','zips')+i*0.18;const pp=easeOut(prog(t,st,1.0));
+    const k=0.72;waveArrow(p[0],p[1],lerp(p[0],ex,k),lerp(p[1],ey,k),55,10,C.white,10,pp,t*10+i);
+    circle(p[0],p[1],14*backOut(prog(t,st-0.1,.4)),C.violet);});
+  const lw=backOut(prog(t,cue('everywhere','wherever'),.5));
+  chip('BLUE FROM EVERY DIRECTION',540,1560,44,C.navy,C.white,lw);
+  const le=backOut(prog(t,cue('everywhere','eyes'),.5));
+  withT(870,1250,le,0,()=>{eye(0,0,0.6);});
+},
+violet(t){
+  bg(C.cream);
+  const a=SC.violet.start;
+  const pv=easeOut(prog(t,cue('violet','violet'),.9));
+  waveArrow(100,420,980,420,62,46,C.violet,18,pv,t*12,true);
+  const lq=backOut(prog(t,cue('violet','purple'),.5));
+  withT(500,610,lq,Math.sin(t*3)*0.06,()=>{strokeText('PURPLE SKY?',0,0,96,C.violet,C.white,0);});
+  if(lq>0.2) cross(990,610,backOut(prog(t,cue('violet','purple')+0.4,.4)),C.red);
+  // bar chart: sun output
+  const pc=prog(t,cue('violet','sun sends'),.8);
+  if(pc>0){
+    withT(120,1000,backOut(prog(t,cue('violet','sun sends')-0.1,.4))*0.5,0,()=>sun(0,0,70,t,1));
+    const h1=easeOut(pc)*150, h2=easeOut(pc)*330;
+    rrect(250,1240-h1,170,h1,18,C.violet); rrect(460,1240-h2,170,h2,18,C.sky);
+    line([[220,1244],[660,1244]],C.navy,8);
+    text('less violet',335,1290,34,C.navy,'center',800);text('more blue',545,1290,34,C.navy,'center',800);
+  }
+  // eye with sensitivity
+  const pe=backOut(prog(t,cue('violet','eyes'),.5));
+  withT(850,1110,pe,0,()=>{eye(0,0,0.75,Math.sin(t*2)*10);});
+  const pk=backOut(prog(t,cue('violet','sensitive'),.45));
+  chip('EYES ❤ BLUE',850,1300,44,C.sky,C.white,pk);
+},
+sunset(t){
+  const a=SC.sunset.start;
+  const ps=easeInOut(prog(t,cue('sunset','sunset'),1.2));
+  bg(ps>0.5?C.orange:C.sky);
+  // wipe: a big circle of sunset orange grows from the sun
+  if(ps>0&&ps<1){circle(140,700,ps*2400,C.orange);}
+  // earth with atmosphere
+  circle(540,2280,1280,C.pink);
+  circle(540,2280,1080,C.green);
+  // sun
+  sun(140,700,90,t,1);
+  // long path through atmosphere
+  const pr=easeOut(prog(t,cue('sunset','travels'),1.3));
+  const x0=240,y0=760,x1=820,y1=1180;
+  waveArrow(x0,y0,lerp(x0,x1,1),lerp(y0,y1,1),90,22,C.red,16,pr,t*5,true);
+  // blue peeling off
+  const pb=easeOut(prog(t,cue('sunset','blue gets'),1.0));
+  for(let i=0;i<4;i++){const fx=lerp(x0,x1,0.25+i*0.18),fy=lerp(y0,y1,0.25+i*0.18);
+    waveArrow(fx,fy,fx-80+i*30,fy-240-i*20,45,9,C.sky,10,pb,t*12+i);}
+  person(860,1170,0.55,0.2,C.navy);
+  const lm=backOut(prog(t,cue('sunset','more air'),.45));
+  chip('MORE AIR TO CROSS',540,1600,48,C.navy,C.white,lm);
+  const lo=backOut(prog(t,cue('sunset','reds'),.5));
+  withT(540,330,lo,-0.03,()=>strokeText('REDS & ORANGES',0,0,92,C.yellow,C.navy,22));
+},
+outro(t){
+  bg(C.sky);
+  const a=SC.outro.start;
+  sun(900,330,80,t,backOut(prog(t,a-0.2,.5)));
+  cloud(200,420,0.8);
+  // recap equation: molecule + blue arrows = blue sky
+  const p1=backOut(prog(t,cue('outro','tiny'),.5));
+  withT(280,860,p1,0,()=>{circle(0,0,140,C.white);molecule(0,0,1.3,C.violet,C.violet,Math.sin(t*2)*0.3);});
+  const p2=backOut(prog(t,cue('outro','scatter'),.5));
+  withT(540,860,p2,0,()=>text('→',0,0,120,C.white));
+  const p3=backOut(prog(t,cue('outro','blue light'),.5));
+  withT(800,860,p3,0,()=>{circle(0,0,140,C.white);for(let i=0;i<6;i++){const ang=i*Math.PI/3+t*0.5;waveArrow(Math.cos(ang)*20,Math.sin(ang)*20,Math.cos(ang)*110,Math.sin(ang)*110,30,6,C.sky,9,1,t*10);} circle(0,0,22,C.sky);});
+  const tt=backOut(prog(t,a,.5));
+  withT(540,1120,tt,0,()=>strokeText('BLUE SCATTERS MOST!',0,0,78,C.white,C.navy,20));
+  const f=backOut(prog(t,cue('outro','follow'),.55));
+  const pulse=1+Math.max(0,Math.sin((t-cue('outro','follow'))*5))*0.04*(f>0.99?1:0);
+  withT(540,1330,f*pulse,0,()=>{rrect(-330,-80,660,160,80,C.red);text('▶  FOLLOW',0,4,76,C.white);});
+  const sci=backOut(prog(t,cue('outro','everyday'),.5));
+  withT(540,1500,sci,0,()=>text('for more everyday science',0,0,46,C.navy,'center',800));
+}
+};
+const ORDER = ['hook','sunlight','waves','air','scatter','everywhere','violet','sunset','outro'];
+
+// captions: split each line into ~3-word groups, timed by character share
+let CAPS = [];
+function buildCaps(){
+  for(const id of ORDER){const s=SC[id];const words=s.text.split(' ');let pos=0;const groups=[];let cur=[];
+    words.forEach(w=>{cur.push(w);if(cur.length>=3||/[.!?,]$/.test(w)){groups.push(cur.join(' '));cur=[];}});if(cur.length)groups.push(cur.join(' '));
+    for(const gr of groups){const i0=s.text.indexOf(gr,pos);pos=i0+gr.length;
+      CAPS.push({text:gr.replace(/[.,]+$/,'').toUpperCase(),t0:s.start+(s.end-s.start)*i0/s.text.length*0.97,t1:s.start+(s.end-s.start)*pos/s.text.length*0.97+0.05});}}
+  for(let i=0;i<CAPS.length-1;i++)CAPS[i].t1=Math.min(Math.max(CAPS[i].t1,CAPS[i].t0+0.25),CAPS[i+1].t0);
+}
+function drawCaption(t){
+  const c=CAPS.find(c=>t>=c.t0&&t<c.t1+0.15); if(!c)return;
+  const s=backOut(prog(t,c.t0,.18));
+  g.font=`900 64px ${FONT}`;let size=64;while(g.measureText(c.text).width>940&&size>36){size-=2;g.font=`900 ${size}px ${FONT}`;}
+  withT(540,1700,s,0,()=>strokeText(c.text,0,0,size,C.white,C.navy,16));
+}
+
+window.init = function(timing, script){
+  const txt={};script.forEach(s=>txt[s.id]=s.text);
+  timing.scenes.forEach(s=>SC[s.id]={start:s.start,end:s.end,text:txt[s.id]});
+  buildCaps();
+};
+window.render = function(t){
+  // pick current scene: from its start minus a small lead until next scene's start minus lead
+  const lead=0.25; let idx=0;
+  ORDER.forEach((id,i)=>{if(t>=SC[id].start-lead)idx=i;});
+  const id=ORDER[idx];
+  g.save();scenes[id](t);g.restore();
+  // flat transition: solid color bar wipe across scene change
+  const ts=SC[id].start-lead; const tp=(t-ts)/0.35;
+  if(idx>0&&tp>=0&&tp<1){const x=lerp(0,W,easeInOut(tp));g.fillStyle=C.yellow;g.fillRect(x,0,W-x,H);g.fillStyle=C.navy;g.fillRect(x-40,0,40,H);}
+  drawCaption(t);
+};
+</script></body></html>

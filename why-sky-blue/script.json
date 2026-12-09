@@ -1,0 +1,11 @@
+[
+ {"id":"hook","text":"Ever looked up and wondered... why is the sky blue?"},
+ {"id":"sunlight","text":"It all starts with sunlight. It looks white, but it's actually a mix of every color of the rainbow!"},
+ {"id":"waves","text":"Each color travels as a wave. Red light has long, lazy waves. Blue light has short, choppy ones."},
+ {"id":"air","text":"Now, our air is packed with tiny gas molecules, mostly nitrogen and oxygen."},
+ {"id":"scatter","text":"When sunlight hits them, the short blue waves get bounced around way more than the long red ones. Scientists call this Rayleigh scattering."},
+ {"id":"everywhere","text":"That scattered blue light zips across the whole sky, so wherever you look, blue light is heading straight for your eyes."},
+ {"id":"violet","text":"But wait! Violet is even shorter. So why isn't the sky purple? The sun sends out less violet, and our eyes are much more sensitive to blue."},
+ {"id":"sunset","text":"And at sunset? Sunlight travels through way more air, so the blue gets scattered away, leaving those gorgeous reds and oranges."},
+ {"id":"outro","text":"So, the sky is blue because tiny air molecules scatter blue light everywhere. Follow for more everyday science!"}
+]
